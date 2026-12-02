@@ -63,7 +63,7 @@ Mosquito Alert harnesses the power of citizen scientists and modern technology t
 - **Authentication**: JWT-based authentication with Django Simple JWT
 - **API Documentation**: Auto-generated OpenAPI/Swagger documentation with drf-spectacular
 - **Admin Interface**: Enhanced Django admin with custom filters and views
-- **Asynchronous Tasks**: Celery integration for background processing
+- **Asynchronous Tasks**: Celery is configured, but not currently used
 
 ## 🚀 Getting Started
 
@@ -208,16 +208,16 @@ pytest
 pytest --cov=. --cov-report=html
 
 # Run specific test file
-pytest api/tests/test_views.py
+pytest mosquito_alert/api/v1/tests/test_views.py
 
 # Run specific test
-pytest api/tests/test_views.py::TestReportViewSet::test_create_report
+pytest mosquito_alert/taxa/tests/test_models.py::TestTaxonModel
 ```
 
 ### Test Configuration
 
 Tests are configured in `pytest.ini`:
-- Uses `config.settings.local` for testing
+- Uses `config.settings.test` for testing
 - Database reuse enabled (`--reuse-db`)
 - Integration tests with Tavern
 
