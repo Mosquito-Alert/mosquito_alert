@@ -1,7 +1,7 @@
 import rules
 from typing import Callable, Optional, Union
 
-from mosquito_alert.users.models import User, TigaUser
+from mosquito_alert.users.models import User, TigaUser, UserStat
 from mosquito_alert.utils.rules import has_global_permission
 from mosquito_alert.workspaces.rules import (
     is_workspace_member,
@@ -154,6 +154,26 @@ def can_review_identification_task(
 
 
 @rules.predicate
+def can_view_annotators(
+    user: Union[User, TigaUser], identification_task: Optional[IdentificationTask]
+):
+    """Whether the user can see who annotates the task, instead of anonymized names."""
+    if not isinstance(user, User):
+        return False
+
+    is_workspace_supervisor = has_workspace_role(WorkspaceMembership.Role.SUPERVISOR)
+
+    if identification_task is None:
+        return is_workspace_supervisor(user=user) or is_workspace_reviewer(user=user)
+
+    workspaces = identification_task.workspaces
+
+    return is_workspace_supervisor(
+        user=user, workspaces=workspaces
+    ) or is_workspace_reviewer(user=user, workspaces=workspaces)
+
+
+@rules.predicate
 def can_view_photo_prediction(
     user: Union[User, TigaUser], photo_prediction: Optional[PhotoPrediction]
 ):
@@ -210,6 +230,11 @@ rules.add_rule(
     "can_set_executive_annotation",
     (can_add_annotation & can_set_executive_annotation)
     | has_global_permission(ExpertReportAnnotation, type="add"),
+)
+rules.add_rule(
+    "can_view_annotators",
+    # NOTE: global permission goes first to avoid querying the workspaces.
+    has_global_permission(UserStat, type="view") | can_view_annotators,
 )
 rules.add_perm(
     "%(app_label)s.add_review" % {"app_label": IdentificationTask._meta.app_label},

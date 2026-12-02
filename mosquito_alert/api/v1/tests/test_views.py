@@ -49,7 +49,7 @@ from mosquito_alert.reports.tests.factories import (
     BreedingSiteReportFactory,
     PhotoFactory,
 )
-from mosquito_alert.users.models import TigaUser
+from mosquito_alert.users.models import TigaUser, UserStat
 from mosquito_alert.users.tests.factories import TigaUserFactory
 from mosquito_alert.workspaces.models import WorkspaceMembership
 from mosquito_alert.workspaces.tests.factories import (
@@ -710,6 +710,149 @@ class TestIdentificationTaskAPI:
             self.build_url(identification_task=identification_task), format="json"
         )
         assert response.status_code == status.HTTP_200_OK
+
+
+@pytest.mark.django_db
+class TestAnnotatorNamesVisibility:
+    @pytest.fixture
+    def api_client(self, user):
+        # View permission for everyone: only the visibility of the names is tested.
+        for model_class in (IdentificationTask, ExpertReportAnnotation):
+            grant_permission_to_user(type="view", model_class=model_class, user=user)
+        api_client = APIClient()
+        api_client.force_login(user=user)
+        return api_client
+
+    @pytest.fixture
+    def annotation(self, identification_task, another_user):
+        return ExpertReportAnnotationFactory(
+            identification_task=identification_task, user=another_user
+        )
+
+    @staticmethod
+    def get_usernames(api_client, annotation):
+        """Username of the annotator in every endpoint where it is shown."""
+        list_url = "/api/v1/identification-tasks/"
+        task_url = f"{list_url}{annotation.identification_task_id}/"
+
+        def get(url):
+            response = api_client.get(url)
+            assert response.status_code == status.HTTP_200_OK
+            return response.data
+
+        task_in_list = next(
+            task
+            for task in get(list_url)["results"]
+            if str(task["observation"]["uuid"])
+            == str(annotation.identification_task_id)
+        )
+        return {
+            task_in_list["assignments"][0]["user"]["username"],
+            get(task_url)["assignments"][0]["user"]["username"],
+            get(f"{task_url}annotations/")["results"][0]["user"]["username"],
+            get(f"{task_url}annotations/{annotation.pk}/")["user"]["username"],
+        }
+
+    @pytest.mark.parametrize(
+        "role, can_view",
+        [
+            (None, False),
+            (WorkspaceMembership.Role.MEMBER, False),
+            (WorkspaceMembership.Role.ANNOTATOR, False),
+            (WorkspaceMembership.Role.SUPERVISOR, True),
+        ],
+    )
+    def test_role(self, api_client, user, annotation, role, can_view):
+        if role:
+            WorkspaceMembership.objects.create(
+                user=user,
+                workspace=annotation.identification_task.country.workspaces.first(),
+                role=role,
+            )
+
+        assert self.get_usernames(api_client, annotation) == {
+            annotation.user.username if can_view else "expert"
+        }
+
+    def test_reviewer(self, api_client, user, annotation):
+        WorkspaceCollaborationGroupFactory(
+            reviewers=[user],
+            workspaces=[annotation.identification_task.country.workspaces.first()],
+        )
+
+        assert self.get_usernames(api_client, annotation) == {annotation.user.username}
+
+    def test_supervisor_and_reviewer_of_other_workspaces(
+        self, api_client, user, annotation
+    ):
+        other_workspace = WorkspaceFactory()
+        WorkspaceMembership.objects.create(
+            user=user,
+            workspace=other_workspace,
+            role=WorkspaceMembership.Role.SUPERVISOR,
+        )
+        WorkspaceCollaborationGroupFactory(
+            reviewers=[user], workspaces=[other_workspace]
+        )
+
+        assert self.get_usernames(api_client, annotation) == {"expert"}
+
+    def test_supervisor_in_same_collaboration_group(self, api_client, user, annotation):
+        own_workspace = WorkspaceFactory()
+        WorkspaceMembership.objects.create(
+            user=user,
+            workspace=own_workspace,
+            role=WorkspaceMembership.Role.SUPERVISOR,
+        )
+        WorkspaceCollaborationGroupFactory(
+            workspaces=[
+                own_workspace,
+                annotation.identification_task.country.workspaces.first(),
+            ]
+        )
+
+        assert self.get_usernames(api_client, annotation) == {"expert"}
+
+    def test_global_permission(self, api_client, user, annotation):
+        grant_permission_to_user(type="view", model_class=UserStat, user=user)
+
+        assert self.get_usernames(api_client, annotation) == {annotation.user.username}
+
+    def test_report_without_point(self, api_client, user, annotation):
+        WorkspaceMembership.objects.create(
+            user=user,
+            workspace=annotation.identification_task.country.workspaces.first(),
+            role=WorkspaceMembership.Role.SUPERVISOR,
+        )
+        Report.objects.filter(pk=annotation.identification_task_id).update(point=None)
+
+        assert self.get_usernames(api_client, annotation) == {annotation.user.username}
+
+    def test_list_evaluates_each_task_separately(
+        self, api_client, user, annotation, another_user
+    ):
+        WorkspaceMembership.objects.create(
+            user=user,
+            workspace=annotation.identification_task.country.workspaces.first(),
+            role=WorkspaceMembership.Role.SUPERVISOR,
+        )
+        other_annotation = ExpertReportAnnotationFactory(
+            identification_task=IdentificationTaskFactory(
+                report__point=WorkspaceFactory().country.geom.point_on_surface
+            ),
+            user=another_user,
+        )
+
+        response = api_client.get("/api/v1/identification-tasks/")
+        assert response.status_code == status.HTTP_200_OK
+        usernames = {
+            str(task["observation"]["uuid"]): task["assignments"][0]["user"]["username"]
+            for task in response.data["results"]
+        }
+        assert usernames == {
+            str(annotation.identification_task_id): another_user.username,
+            str(other_annotation.identification_task_id): "expert",
+        }
 
 
 @pytest.mark.django_db

@@ -379,9 +379,12 @@ class IdentificationTask(LifecycleModel):
 
     @cached_property
     def workspaces(self) -> models.QuerySet[Workspace]:
-        return Workspace.objects.filter(country=self.country).filter(
-            models.Q(geom__isnull=True) | models.Q(geom__contains=self.report.point)
-        )
+        geom_lookup = models.Q(geom__isnull=True)
+        # NOTE: spatial lookups do not accept None.
+        if self.report.point is not None:
+            geom_lookup |= models.Q(geom__contains=self.report.point)
+
+        return Workspace.objects.filter(country=self.country).filter(geom_lookup)
 
     # LEGACY
     @property

@@ -33,7 +33,6 @@ from mosquito_alert.identification_tasks.models import (
     ExpertReportAnnotation,
 )
 from mosquito_alert.reports.models import Report, Photo
-from mosquito_alert.users.models import UserStat
 
 
 from ..fields import (
@@ -394,23 +393,38 @@ class SimplifiedObservationWithPhotosSerializer(
 
 # Identification Task serializer
 class SimpleAnnotatorUserSerializer(SimpleUserSerializer):
-    def to_representation(self, instance):
-        # Get the request user
-        user = self.context.get("request").user
-        # Check if the user has permission to view
-        new_instance = instance
-        if instance.pk != user.pk and not user.has_perm(
-            "%(app_label)s.view_%(model_name)s"
-            % {
-                "app_label": UserStat._meta.app_label,
-                "model_name": UserStat._meta.model_name,
-            }
-        ):
-            new_instance = User(
-                id=0, username="expert", first_name="Expert", last_name="Annotator"
-            )
+    """
+    Annotator of an identification task, anonymized if the request user can not see it.
 
-        return super().to_representation(new_instance)
+    Must be used as a field of an ExpertReportAnnotation serializer.
+    """
+
+    def _can_view_annotators(self, annotation: ExpertReportAnnotation) -> bool:
+        user = self.context["request"].user
+        # Same result for all the annotations of a task, so evaluate it once per task.
+        cache = self.context.setdefault("_can_view_annotators", {})
+
+        # Without object: users that can't see the annotators of any task. Avoids
+        # querying the workspaces of every task in lists.
+        if None not in cache:
+            cache[None] = rules.test_rule("can_view_annotators", user, None)
+        if not cache[None]:
+            return False
+
+        task_id = annotation.identification_task_id
+        if task_id not in cache:
+            cache[task_id] = rules.test_rule(
+                "can_view_annotators", user, annotation.identification_task
+            )
+        return cache[task_id]
+
+    def get_attribute(self, instance: ExpertReportAnnotation):
+        if instance.user_id == self.context[
+            "request"
+        ].user.pk or self._can_view_annotators(annotation=instance):
+            return super().get_attribute(instance)
+
+        return User(id=0, username="expert", first_name="Expert", last_name="Annotator")
 
 
 # Identification Task serializer
