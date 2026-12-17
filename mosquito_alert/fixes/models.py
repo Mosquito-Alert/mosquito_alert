@@ -13,6 +13,14 @@ class Fix(TimeZoneModelMixin, models.Model):
 
     GRID_SIZE = 0.025
 
+    @staticmethod
+    def mask_coordinate(value):
+        # Round the cell count before the floor. A value that is already on the
+        # grid (for example 2.15 / 0.025 == 85.99999999999999) then stays in its
+        # own cell, so masking the same value twice gives the same result.
+        cell = floor(round(value / Fix.GRID_SIZE, 6))
+        return round(cell * Fix.GRID_SIZE, 5)
+
     user_coverage_uuid = models.CharField(
         blank=True,
         null=True,
@@ -79,12 +87,8 @@ class Fix(TimeZoneModelMixin, models.Model):
 
     def save(self, *args, **kwargs):
         # Force masking of lat/lon
-        self.masked_lon = round(
-            floor(self.masked_lon / self.GRID_SIZE) * self.GRID_SIZE, 5
-        )
-        self.masked_lat = round(
-            floor(self.masked_lat / self.GRID_SIZE) * self.GRID_SIZE, 5
-        )
+        self.masked_lon = self.mask_coordinate(self.masked_lon)
+        self.masked_lat = self.mask_coordinate(self.masked_lat)
 
         super().save(*args, **kwargs)
 
