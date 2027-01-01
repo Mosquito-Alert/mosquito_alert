@@ -11,6 +11,8 @@ sys.path.append(proj_path)
 
 django.setup()
 
+from django.utils import timezone  # noqa: E402
+
 from mosquito_alert.identification_tasks.models import IdentificationTask  # noqa: E402
 from mosquito_alert.reports.models import Report  # noqa: E402
 
@@ -19,8 +21,9 @@ SPECIES_ONLY_FILENAME = "geo_all_species_reports.csv"
 
 
 # Create common qs to be used.
+# creation_time comes from the phone, so reports dated in the future (wrong phone date) are left out.
 common_qs = (
-    Report.objects.filter(point__isnull=False)
+    Report.objects.filter(point__isnull=False, creation_time__lte=timezone.now())
     .browsable()
     .non_deleted()
     .order_by("creation_time")
